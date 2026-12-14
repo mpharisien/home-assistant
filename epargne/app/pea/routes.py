@@ -10,11 +10,25 @@ from collections import defaultdict
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from app import bourse_yahoo
+from app import bourse_yahoo, inflation
 from app.base_de_donnees import obtenir_connexion
-from app.outils import aujourdhui, format_champ, lire_date, lire_nombre
-from app.pea import calculs, donnees, import_csv
-from app.reglages import TYPES_ACTION_FACULTATIVE, TYPES_AVEC_ACTION, TYPES_MOUVEMENT_PEA
+from app.outils import (
+    aujourdhui,
+    format_champ,
+    format_date,
+    format_euros,
+    lire_date,
+    lire_nombre,
+    parite_en_fraction,
+)
+from app.pea import actualisation, calculs, donnees, import_csv
+from app.reglages import (
+    TYPES_ACTION_FACULTATIVE,
+    TYPES_AVEC_ACTION,
+    TYPES_AVEC_ACTION_RECUE,
+    TYPES_MOUVEMENT_PEA,
+    TYPES_SANS_MONTANT,
+)
 
 blueprint_pea = Blueprint("pea", __name__, url_prefix="/pea")
 
@@ -34,11 +48,63 @@ def _adresse_de_retour(adresse: str | None, par_defaut: str) -> str:
 # Portefeuille
 # ----------------------------------------------------------------------------
 
+def _donnees_evolution(connexion) -> dict | None:
+    """
+    Données des graphiques « Gain total » et « Valeur du PEA », pour chaque
+    période proposée (le choix de la période se fait dans la page, sans la recharger).
+    """
+    periodes = calculs.decouper_en_periodes(calculs.calculer_evolution_pea(connexion), aujourdhui())
+    periodes = [p for p in periodes if len(p.points) > 1]
+    if not periodes:
+        return None
+
+    def resume(periode: calculs.PeriodeEvolution) -> str:
+        debut, fin = periode.points[0], periode.points[-1]
+        variation = periode.variation_gain
+        signe = "+" if variation > 0.005 else ""
+        quand = "depuis le début" if periode.code == "tout" else f"sur {periode.libelle}"
+        return (f"Du {format_date(debut.date)} au {format_date(fin.date)}, le gain total est passé de "
+                f"{format_euros(debut.gain)} à {format_euros(fin.gain)} : "
+                f"{signe}{format_euros(variation)} {quand}.")
+
+    codes = [p.code for p in periodes]
+    avec_inflation = all(point.versements_inflation is not None for p in periodes for point in p.points)
+    return {
+        "defaut": "1a" if "1a" in codes else codes[-1],
+        "periodes": [{
+            "code": p.code,
+            "libelle": p.libelle,
+            "resume": resume(p),
+            "signe": "positif" if p.variation_gain > 0.005 else ("negatif" if p.variation_gain < -0.005 else ""),
+            "dates": [format_date(point.date) for point in p.points],
+            "gains": [point.gain for point in p.points],
+            "valeurs": [point.valeur for point in p.points],
+            "versements": [point.versements_nets for point in p.points],
+            "versements_inflation": (
+                [point.versements_inflation for point in p.points] if avec_inflation else None
+            ),
+        } for p in periodes],
+    }
+
+
 @blueprint_pea.get("/")
 def portefeuille():
+    connexion = obtenir_connexion()
     return render_template(
         "pea/portefeuille.html",
-        portefeuille=calculs.calculer_portefeuille(obtenir_connexion()),
+        portefeuille=calculs.calculer_portefeuille(connexion),
+        annee=aujourdhui().year,
+        evolution=_donnees_evolution(connexion),
+        historique_cours_vide=not donnees.lire_cours_historique(connexion),
+        frais_par_annee=calculs.calculer_frais_par_annee(donnees.lister_mouvements(connexion)),
+    )
+
+
+@blueprint_pea.get("/mes-actions")
+def mes_actions():
+    return render_template(
+        "pea/mes_actions.html",
+        mes_actions=calculs.calculer_mes_actions(obtenir_connexion(), aujourdhui().year),
     )
 
 
@@ -49,16 +115,10 @@ def actualiser_cours():
     retour = _adresse_de_retour(request.form.get("retour"), url_for("pea.portefeuille"))
     action_id = request.form.get("action_id", type=int)
 
-    toutes = donnees.lister_actions(connexion)
     if action_id is not None:
-        concernees = [a for a in toutes if a["id"] == action_id]
+        concernees = [a for a in donnees.lister_actions(connexion) if a["id"] == action_id]
     else:
-        # Actions détenues ou suivies
-        etat = calculs.rejouer_mouvements(donnees.lister_mouvements(connexion))
-        concernees = [
-            a for a in toutes
-            if a["suivie"] or (a["id"] in etat.positions and etat.positions[a["id"]].detenue)
-        ]
+        concernees = actualisation.actions_a_actualiser(connexion)
     avec_symbole = [a for a in concernees if a["ticker"]]
     sans_symbole = len(concernees) - len(avec_symbole)
 
@@ -67,6 +127,10 @@ def actualiser_cours():
         return redirect(retour)
 
     nb_reussites, erreurs = bourse_yahoo.actualiser_cours(connexion, avec_symbole)
+    if action_id is None:
+        erreur_insee = inflation.actualiser_indices(connexion)
+        if erreur_insee:
+            erreurs.append(f"Indices des prix (INSEE) : {erreur_insee}")
     flash(f"Cours mis à jour : {nb_reussites} action(s) sur {len(avec_symbole)}.",
           "succes" if not erreurs else "info")
     if sans_symbole:
@@ -95,7 +159,7 @@ def historique():
     mouvements = [
         m for m in reversed(tous)  # du plus récent au plus ancien
         if (not filtres["annee"] or m["date"].startswith(f"{filtres['annee']}-"))
-        and (filtres["action"] is None or m["action_id"] == filtres["action"])
+        and (filtres["action"] is None or filtres["action"] in (m["action_id"], m["action_recue_id"]))
         and (not filtres["type"] or m["type"] == filtres["type"])
     ]
     return render_template(
@@ -133,17 +197,53 @@ def _lire_formulaire_mouvement(formulaire) -> tuple[dict, list[str]]:
 
     avec_action = type_mouvement in TYPES_AVEC_ACTION
     garder_action = avec_action or type_mouvement in TYPES_ACTION_FACULTATIVE
+    avec_action_recue = type_mouvement in TYPES_AVEC_ACTION_RECUE
+    # Types pour lesquels on saisit un nombre de titres / un cours
+    avec_quantite = avec_action and type_mouvement not in ("division", "scission")
+    quantite_obligatoire = type_mouvement in ("achat", "vente", "attribution", "dividende_actions", "fusion")
+    avec_cours = type_mouvement in ("achat", "vente", "dividende_actions")
     achat_ou_vente = type_mouvement in ("achat", "vente")
+    sans_montant = type_mouvement in TYPES_SANS_MONTANT
+
     nom_action = (formulaire.get("action") or "").strip()
     quantite = nombre("quantite", "Nombre")
     cours = nombre("cours", "Cours")
     dividende_par_action = nombre("dividende_par_action", "Dividende par action")
     frais = nombre("frais", "Frais") or 0.0
-    montant = nombre("montant", "Montant")
+    montant = None if sans_montant else nombre("montant", "Montant")
+    parite = None
+    if type_mouvement == "division":
+        anciennes = nombre("parite_anciennes", "Parité (anciennes)")
+        nouvelles = nombre("parite_nouvelles", "Parité (nouvelles)")
+        if not anciennes or not nouvelles or anciennes <= 0 or nouvelles <= 0:
+            erreurs.append("Indique la parité : nombre d'anciennes actions et de nouvelles actions.")
+        elif anciennes == nouvelles:
+            erreurs.append("La parité doit changer le nombre d'actions (ex. 1 ancienne → 2 nouvelles).")
+        else:
+            parite = nouvelles / anciennes
 
     if avec_action and not nom_action:
         erreurs.append("Indique l'action concernée.")
-    if achat_ou_vente and (quantite is None or quantite <= 0):
+
+    # Fusion et scission : action reçue, nombre de titres reçus, part du prix de revient
+    nom_action_recue = (formulaire.get("action_recue") or "").strip() if avec_action_recue else ""
+    quantite_recue = nombre("quantite_recue", "Titres reçus") if avec_action_recue else None
+    part_cout = None
+    if avec_action_recue:
+        if not nom_action_recue:
+            erreurs.append("Indique l'action reçue.")
+        elif nom_action and nom_action_recue.casefold() == nom_action.casefold():
+            erreurs.append("L'action reçue doit être différente de l'action d'origine.")
+        if quantite_recue is None or quantite_recue <= 0:
+            erreurs.append("Le nombre de titres reçus doit être supérieur à 0.")
+    if type_mouvement == "scission":
+        pourcentage = nombre("part_cout", "Part du prix de revient")
+        if pourcentage is None or not 0 <= pourcentage < 100:
+            erreurs.append("Indique la part du prix de revient transférée à l'action reçue "
+                           "(en %, entre 0 et 100).")
+        else:
+            part_cout = pourcentage / 100
+    if quantite_obligatoire and (quantite is None or quantite <= 0):
         erreurs.append("Le nombre de titres doit être supérieur à 0.")
     if quantite is not None and quantite < 0:
         erreurs.append("Le nombre de titres ne peut pas être négatif.")
@@ -151,42 +251,55 @@ def _lire_formulaire_mouvement(formulaire) -> tuple[dict, list[str]]:
         erreurs.append("Les frais ne peuvent pas être négatifs.")
 
     # Montant non saisi : calcul automatique quand c'est possible
-    if montant is None and not erreurs:
+    if sans_montant:
+        montant = 0.0
+    elif montant is None and not erreurs:
         if achat_ou_vente and cours is not None:
             montant = quantite * cours + (frais if type_mouvement == "achat" else -frais)
+        elif type_mouvement == "dividende_actions" and cours is not None:
+            montant = quantite * cours
         elif type_mouvement == "dividende" and quantite and dividende_par_action is not None:
             montant = quantite * dividende_par_action
         else:
             erreurs.append("Indique le montant (ou les éléments permettant de le calculer).")
-    if montant is not None and montant <= 0:
+    if not sans_montant and montant is not None and montant <= 0:
         erreurs.append("Le montant doit être supérieur à 0.")
 
     mouvement = {
         "date": date,
         "type": type_mouvement,
         "nom_action": (nom_action or None) if garder_action else None,
-        "quantite": quantite if avec_action else None,
-        "cours": cours if achat_ou_vente else None,
+        "quantite": quantite if avec_quantite else None,
+        "cours": cours if avec_cours else None,
         "frais": frais if achat_ou_vente else 0.0,
         "montant": round(montant, 2) if montant is not None else None,
+        "parite": parite,
+        "nom_action_recue": nom_action_recue or None,
+        "quantite_recue": quantite_recue,
+        "part_cout": part_cout,
         "commentaire": (formulaire.get("commentaire") or "").strip() or None,
     }
     return mouvement, erreurs
 
 
 def _enregistrer_mouvement(connexion, mouvement: dict, mouvement_id: int | None = None) -> None:
-    """Crée l'action si besoin, puis ajoute ou modifie le mouvement."""
+    """Crée les actions si besoin, puis ajoute ou modifie le mouvement."""
+
+    def identifiant_action(nom: str | None) -> int | None:
+        if not nom:
+            return None
+        action = donnees.trouver_action_par_nom(connexion, nom)
+        if action is not None:
+            return action["id"]
+        flash(f"Action « {nom} » créée : pense à renseigner son symbole Yahoo "
+              "(menu Actions à rendement) pour obtenir son cours.", "info")
+        return donnees.creer_action(connexion, nom, suivie=False)
+
     nom_action = mouvement.pop("nom_action")
+    nom_action_recue = mouvement.pop("nom_action_recue", None)
     try:
-        mouvement["action_id"] = None
-        if nom_action:
-            action = donnees.trouver_action_par_nom(connexion, nom_action)
-            if action is None:
-                mouvement["action_id"] = donnees.creer_action(connexion, nom_action, suivie=False)
-                flash(f"Action « {nom_action} » créée : pense à renseigner son symbole Yahoo "
-                      "(menu Actions à rendement) pour obtenir son cours.", "info")
-            else:
-                mouvement["action_id"] = action["id"]
+        mouvement["action_id"] = identifiant_action(nom_action)
+        mouvement["action_recue_id"] = identifiant_action(nom_action_recue)
         if mouvement_id is None:
             donnees.inserer_mouvement(connexion, mouvement)
         else:
@@ -248,7 +361,14 @@ def modifier_mouvement(mouvement_id: int):
             "frais": format_champ(existant["frais"]) if existant["frais"] else "",
             "montant": format_champ(existant["montant"]),
             "commentaire": existant["commentaire"] or "",
+            "action_recue": existant["nom_action_recue"] or "",
+            "quantite_recue": format_champ(existant["quantite_recue"]),
+            "part_cout": format_champ(round(existant["part_cout"] * 100, 4))
+                         if existant["part_cout"] is not None else "",
         }
+        if existant["parite"]:
+            anciennes, nouvelles = parite_en_fraction(existant["parite"])
+            valeurs["parite_anciennes"], valeurs["parite_nouvelles"] = str(anciennes), str(nouvelles)
     return render_template("pea/mouvement_form.html", valeurs=valeurs, mouvement_id=mouvement_id,
                            actions=donnees.lister_actions(connexion))
 
@@ -275,7 +395,10 @@ def dividendes():
         "valeurs": [round(a.total_dividendes, 2) for a in chronologique],
         "serie": "Dividendes reçus",
     }
-    return render_template("pea/dividendes.html", annees=annees, graphique=graphique)
+    return render_template(
+        "pea/dividendes.html", annees=annees, graphique=graphique,
+        revenus=calculs.calculer_revenus_attendus(obtenir_connexion(), aujourdhui().year),
+    )
 
 
 # ----------------------------------------------------------------------------

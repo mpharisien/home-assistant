@@ -106,10 +106,11 @@
           Attention : Yahoo date les dividendes au jour de leur détachement. Le dividende d'un exercice
           est souvent versé l'année suivante, parfois en plusieurs fois (acomptes) : à toi de choisir
           les montants à reporter dans les exercices ci-contre.
+          Les boutons « → exercice » recopient le total dans le formulaire ; pense ensuite à enregistrer.
         </p>
         {% if detaches_par_annee %}
           <table class="tableau">
-            <thead><tr><th>Année</th><th>Détachements</th><th class="nombre">Total</th></tr></thead>
+            <thead><tr><th>Année</th><th>Détachements</th><th class="nombre">Total</th><th class="nombre">Reporter</th></tr></thead>
             <tbody>
               {% for annee, lignes in detaches_par_annee.items() %}
                 <tr>
@@ -117,7 +118,15 @@
                   <td class="commentaire">
                     {% for ligne in lignes|reverse %}{{ ligne.date|date_fr }} : {{ ligne.montant|nombre(3) }}{{ ' · ' if not loop.last }}{% endfor %}
                   </td>
-                  <td class="nombre">{{ lignes|sum(attribute='montant')|nombre(3) }}</td>
+                  {% set total = lignes|sum(attribute='montant') %}
+                  <td class="nombre">{{ total|nombre(3) }}</td>
+                  <td class="boutons">
+                    {% for exercice in [annee - 1, annee] if exercice in annees %}
+                      <button type="button" class="bouton bouton-secondaire bouton-petit"
+                              data-remplir-champ="dividende_{{ exercice }}" data-remplir-valeur="{{ (total|round(4))|champ }}"
+                              title="Recopier {{ total|nombre(3) }} dans le dividende de l'exercice {{ exercice }}">→ {{ exercice }}</button>
+                    {% endfor %}
+                  </td>
                 </tr>
               {% endfor %}
             </tbody>

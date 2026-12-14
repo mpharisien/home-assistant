@@ -34,8 +34,11 @@
     <h2>1. Mouvements (onglet « Bourse - Mouvements »)</h2>
     <p class="aide">
       Colonnes utilisées : <strong>Date</strong>, <strong>Opération</strong>, <strong>Montant</strong>
-      (obligatoires), Nombre, Action, Cours, Dividende, Frais.<br>
-      Opérations reconnues : Achat, Vente, Coupons, Ajout de liquidités, Retrait de liquidités, Frais, Remboursement.
+      (obligatoires), Nombre, Action, Cours, Dividende, Frais, Parité.<br>
+      Opérations reconnues : Achat, Vente, Coupons, Ajout de liquidités, Retrait de liquidités, Frais, Remboursement,
+      Attribution gratuite, Division, Regroupement, Dividende en actions.<br>
+      Division / regroupement : colonne « Parité » au format « anciennes:nouvelles » (ex. « 1:2 », « 10:1 »),
+      montant vide.
     </p>
     <form method="post" action="{{ url_for('pea.importer_mouvements') }}" enctype="multipart/form-data"
           {% if nb_mouvements %}data-confirmation="L'historique contient déjà {{ nb_mouvements }} mouvement(s). Continuer l'import ?"{% endif %}>

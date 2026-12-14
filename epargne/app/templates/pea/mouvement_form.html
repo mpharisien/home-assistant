@@ -23,8 +23,35 @@
       </div>
 
       {# Les blocs "data-types" ne sont affichés que pour les types d'opération listés #}
-      <div class="champ champ-large" data-types="achat vente dividende remboursement">
-        <label for="action">Action</label>
+      {# Explication des opérations sur titres #}
+      <p class="champ-large message message-info" data-types="attribution">
+        Actions gratuites reçues : le nombre de titres augmente sans changer le prix de revient total,
+        donc le PRU baisse. Aucun argent n'entre ni ne sort du PEA.
+      </p>
+      <p class="champ-large message message-info" data-types="division">
+        Le nombre de titres détenus est multiplié par la parité, le prix de revient total ne change pas.
+        Les « rompus » (titres en trop vendus ou indemnisés) se saisissent à part, en vente ou en remboursement.
+      </p>
+      <p class="champ-large message message-info" data-types="dividende_actions">
+        Dividende reçu sous forme d'actions nouvelles : il compte dans les dividendes reçus et augmente le
+        prix de revient, sans changer les liquidités. Une éventuelle soulte versée en espèces se saisit
+        à part, comme un dividende.
+      </p>
+      <p class="champ-large message message-info" data-types="fusion">
+        Tes actions sont échangées contre celles d'une autre société (absorption, fusion, offre d'échange).
+        Leur prix de revient passe aux titres reçus : pas de plus-value réalisée, rien n'est vendu.
+        Une soulte ou l'indemnisation des rompus versée en espèces se saisit à part, en « Remboursement »
+        lié à l'action reçue. Si l'ancienne action n'est plus cotée, retire son symbole Yahoo dans sa fiche.
+      </p>
+      <p class="champ-large message message-info" data-types="scission">
+        Tu gardes tes actions et reçois en plus des actions d'une autre société (ex. Vivendi en 2024).
+        Une part du prix de revient passe aux actions reçues : la société la publie dans son avis aux
+        actionnaires (« répartition du prix de revient fiscal »). Société découpée en plusieurs :
+        une ligne par société reçue, chacune avec sa part.
+      </p>
+
+      <div class="champ champ-large" data-types="achat vente dividende remboursement attribution division dividende_actions fusion scission">
+        <label for="action">Action<span data-types="fusion scission"> d'origine</span></label>
         <input type="text" id="action" name="action" list="liste-actions" autocomplete="off"
                value="{{ valeurs.get('action', '') }}" placeholder="Choisir ou saisir un nom">
         <datalist id="liste-actions">
@@ -34,13 +61,44 @@
         <span class="aide" data-types="remboursement">Facultatif : à renseigner si le remboursement
           concerne une action (il diminue alors son prix de revient). Vide pour des frais remboursés.</span>
       </div>
-      <div class="champ" data-types="achat vente dividende">
+      <div class="champ" data-types="achat vente dividende attribution dividende_actions fusion">
         <label for="quantite">Nombre de titres</label>
         <input type="text" inputmode="decimal" id="quantite" name="quantite" value="{{ valeurs.get('quantite', '') }}">
+        <span class="aide" data-types="attribution dividende_actions">Nombre d'actions nouvelles reçues.</span>
+        <span class="aide" data-types="fusion">Nombre de titres remis à l'échange (en général tous ceux détenus).</span>
       </div>
-      <div class="champ" data-types="achat vente">
+      <div class="champ champ-large" data-types="fusion scission">
+        <label for="action_recue">Action reçue</label>
+        <input type="text" id="action_recue" name="action_recue" list="liste-actions" autocomplete="off"
+               value="{{ valeurs.get('action_recue', '') }}" placeholder="Choisir ou saisir un nom">
+      </div>
+      <div class="champ" data-types="fusion scission">
+        <label for="quantite_recue">Titres reçus</label>
+        <input type="text" inputmode="decimal" id="quantite_recue" name="quantite_recue"
+               value="{{ valeurs.get('quantite_recue', '') }}">
+        <span class="aide">Nombre réellement reçu, rompus déduits.</span>
+      </div>
+      <div class="champ" data-types="scission">
+        <label for="part_cout">Part du prix de revient (%)</label>
+        <input type="text" inputmode="decimal" id="part_cout" name="part_cout"
+               value="{{ valeurs.get('part_cout', '') }}" placeholder="ex. 12,5">
+        <span class="aide">Part transférée à l'action reçue, publiée par la société.</span>
+      </div>
+      <div class="champ" data-types="achat vente dividende_actions">
         <label for="cours">Cours (€)</label>
         <input type="text" inputmode="decimal" id="cours" name="cours" value="{{ valeurs.get('cours', '') }}">
+        <span class="aide" data-types="dividende_actions">Prix d'émission des actions nouvelles.</span>
+      </div>
+      <div class="champ" data-types="division">
+        <label for="parite_anciennes">Anciennes actions</label>
+        <input type="text" inputmode="decimal" id="parite_anciennes" name="parite_anciennes"
+               value="{{ valeurs.get('parite_anciennes', '') }}" placeholder="ex. 1">
+      </div>
+      <div class="champ" data-types="division">
+        <label for="parite_nouvelles">Nouvelles actions</label>
+        <input type="text" inputmode="decimal" id="parite_nouvelles" name="parite_nouvelles"
+               value="{{ valeurs.get('parite_nouvelles', '') }}" placeholder="ex. 2">
+        <span class="aide">Division par 2 : 1 ancienne → 2 nouvelles. Regroupement de 10 en 1 : 10 anciennes → 1 nouvelle.</span>
       </div>
       <div class="champ" data-types="achat vente">
         <label for="frais">Frais (€)</label>
@@ -52,12 +110,13 @@
                value="{{ valeurs.get('dividende_par_action', '') }}">
         <span class="aide">Facultatif : sert uniquement à calculer le montant.</span>
       </div>
-      <div class="champ">
+      <div class="champ" data-types="achat vente dividende apport retrait frais remboursement dividende_actions">
         <label for="montant">Montant (€)</label>
         <input type="text" inputmode="decimal" id="montant" name="montant" value="{{ valeurs.get('montant', '') }}">
         <span class="aide" data-types="achat">Vide = nombre × cours + frais</span>
         <span class="aide" data-types="vente">Vide = nombre × cours − frais</span>
         <span class="aide" data-types="dividende">Vide = nombre × dividende par action</span>
+        <span class="aide" data-types="dividende_actions">Valeur du dividende réinvesti. Vide = nombre × prix d'émission</span>
       </div>
       <div class="champ champ-large">
         <label for="commentaire">Commentaire</label>

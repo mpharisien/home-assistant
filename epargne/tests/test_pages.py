@@ -27,7 +27,7 @@ class TestPages(unittest.TestCase):
         return reponse.get_data(as_text=True)
 
     def toutes_les_pages(self):
-        pages = ["/", "/pea/", "/pea/historique", "/pea/dividendes", "/pea/actions",
+        pages = ["/", "/pea/", "/pea/mes-actions", "/pea/historique", "/pea/dividendes", "/pea/actions",
                  "/pea/actions/nouvelle", "/pea/mouvements/nouveau", "/pea/import",
                  "/poche/epsor", "/poche/enerfip", "/poche/epsor/mouvements/nouveau"]
         for adresse in pages:
@@ -52,7 +52,10 @@ class TestPages(unittest.TestCase):
         enregistrer_donnees(connexion, carrefour, DonneesBourse(
             cours_actuel=16.1, devise="EUR", min_1an=12.63, max_1an=17.54,
             dividendes_12_mois=1.15, dividendes=[("2026-05-28", 1.15)],
+            historique_cours=[("2025-09-01", 12.5), ("2026-01-05", 14.2)],
         ))
+        connexion.execute("UPDATE actions SET ticker = 'CA.PA' WHERE id = ?", (carrefour,))
+        connexion.commit()
         connexion.close()
 
         # Poche Epsor : un mouvement et une valorisation
@@ -73,6 +76,22 @@ class TestPages(unittest.TestCase):
         self.assertIn("nom-detenue", actions)           # Carrefour est détenue
         dividendes = self.verifier_page("/pea/dividendes")
         self.assertIn("2025", dividendes)
+        self.assertIn("Revenus attendus", dividendes)
+        portefeuille = self.verifier_page("/pea/")
+        for texte in ("Gain total", "Performance annualisée", "Revenu annuel estimé",
+                      "Gain total et valeur du PEA", "Frais par année", "Rdt / PRU"):
+            self.assertIn(texte, portefeuille)
+        self.assertIn("data-evolution=", portefeuille)
+        self.assertIn('data-periode="tout"', portefeuille)
+        self.assertIn('data-periode="1a"', portefeuille)   # historique de plus d'un an
+        mes_actions = self.verifier_page("/pea/mes-actions")
+        self.assertIn("CARREFOUR", mes_actions)
+        self.assertIn("CA.PA", mes_actions)
+        self.assertIn('class="fourchette-cours"', mes_actions)   # Carrefour a un plus bas / plus haut 1 an
+        # Fiche de l'action : bouton de report du dividende détaché en 2026
+        fiche = self.verifier_page(f"/pea/actions/{carrefour}")
+        self.assertIn('data-remplir-champ="dividende_2025"', fiche)
+        self.assertIn('data-remplir-valeur="1,15"', fiche)
 
     def test_saisie_modification_suppression_mouvement(self):
         # Achat sans montant : calculé automatiquement (10 x 12,5 + 1,5 = 126,50)
@@ -113,6 +132,115 @@ class TestPages(unittest.TestCase):
         self.assertIn("12,40", historique)
         self.verifier_page("/pea/mouvements/1/modifier")
         self.verifier_page("/pea/")
+
+    def test_saisie_operations_sur_titres(self):
+        self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2026-01-05", "type": "achat", "action": "Air Liquide",
+            "quantite": "10", "cours": "150", "montant": "",
+        })
+        # Attribution : pas de montant à saisir
+        reponse = self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2026-06-01", "type": "attribution", "action": "Air Liquide",
+            "quantite": "1", "montant": "999",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        # Division : parité obligatoire
+        reponse = self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2026-07-01", "type": "division", "action": "Air Liquide",
+        })
+        self.assertIn("Indique la parité", reponse.get_data(as_text=True))
+        reponse = self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2026-07-01", "type": "division", "action": "Air Liquide",
+            "parite_anciennes": "1", "parite_nouvelles": "2",
+        })
+        self.assertEqual(reponse.status_code, 302)
+        # Dividende en actions : montant = nombre x prix d'émission
+        reponse = self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2026-08-01", "type": "dividende_actions", "action": "Air Liquide",
+            "quantite": "2", "cours": "70", "montant": "",
+        })
+        self.assertEqual(reponse.status_code, 302)
+
+        historique = self.verifier_page("/pea/historique")
+        self.assertIn("1 → 2", historique)
+        self.assertIn("140,00", historique)
+        modification = self.verifier_page("/pea/mouvements/3/modifier")
+        self.assertIn('name="parite_nouvelles"\n               value="2"', modification)
+
+        # 10 + 1 gratuite = 11, x 2 = 22, + 2 = 24 titres pour 1 500 + 140 €
+        from app.base_de_donnees import ouvrir_connexion
+        from app.pea.calculs import calculer_portefeuille
+        connexion = ouvrir_connexion(self.chemin)
+        position = calculer_portefeuille(connexion).positions[0]
+        connexion.close()
+        self.assertEqual(position.quantite, 24)
+        self.assertAlmostEqual(position.cout_total, 1640)
+        self.assertAlmostEqual(position.dividendes, 140)
+        self.verifier_page("/pea/")
+        self.verifier_page("/pea/dividendes")
+
+    def test_saisie_fusion_et_scission(self):
+        self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2020-01-02", "type": "apport", "montant": "3000"})
+        self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2020-01-06", "type": "achat", "action": "Vivendi",
+            "quantite": "100", "cours": "20", "montant": ""})
+        # Scission : action reçue et part du prix de revient obligatoires
+        reponse = self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2024-12-16", "type": "scission", "action": "Vivendi", "action_recue": "vivendi"})
+        texte = reponse.get_data(as_text=True)
+        self.assertIn("doit être différente", texte)
+        self.assertIn("titres reçus doit être supérieur", texte)
+        self.assertIn("part du prix de revient", texte)
+        reponse = self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2024-12-16", "type": "scission", "action": "Vivendi",
+            "action_recue": "Canal+", "quantite_recue": "100", "part_cout": "37,5"})
+        self.assertEqual(reponse.status_code, 302)
+        # Fusion : les 100 Vivendi échangées contre 50 « Nouvelle Vivendi »
+        reponse = self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2025-03-03", "type": "fusion", "action": "Vivendi",
+            "quantite": "100", "action_recue": "Nouvelle Vivendi", "quantite_recue": "50", "montant": "5"})
+        self.assertEqual(reponse.status_code, 302)
+
+        historique = self.verifier_page("/pea/historique")
+        self.assertIn("Vivendi → Canal+", historique)
+        self.assertIn("+100 · 37,5\xa0%", historique)
+        self.assertIn("100 → 50", historique)
+        modification = self.verifier_page("/pea/mouvements/3/modifier")
+        self.assertIn('value="37,5"', modification)
+        self.assertIn('value="Canal+"', modification)
+        # Le filtre par action retrouve la scission depuis l'action reçue
+        from app.base_de_donnees import ouvrir_connexion
+        from app.pea import donnees
+        from app.pea.calculs import calculer_portefeuille
+        connexion = ouvrir_connexion(self.chemin)
+        canal = donnees.trouver_action_par_nom(connexion, "Canal+")["id"]
+        self.assertEqual(donnees.compter_mouvements_action(connexion, canal), 1)
+        positions = {p.nom: p for p in calculer_portefeuille(connexion).positions}
+        connexion.close()
+        self.assertIn("Vivendi → Canal+", self.verifier_page(f"/pea/historique?action={canal}"))
+        self.assertEqual(set(positions), {"Canal+", "Nouvelle Vivendi"})
+        self.assertAlmostEqual(positions["Canal+"].cout_total, 750)
+        self.assertAlmostEqual(positions["Nouvelle Vivendi"].cout_total, 1250)
+        self.assertEqual(positions["Nouvelle Vivendi"].quantite, 50)
+        self.verifier_page("/pea/")
+        self.verifier_page("/pea/mes-actions")
+
+    def test_inflation_affichee(self):
+        self.client.post("/pea/mouvements/nouveau", data={
+            "date": "2020-01-02", "type": "apport", "montant": "1000"})
+        portefeuille = self.verifier_page("/pea/")
+        self.assertNotIn("après inflation", portefeuille)
+        self.assertIn('"versements_inflation": null', portefeuille)
+        from app import inflation
+        from app.base_de_donnees import ouvrir_connexion
+        connexion = ouvrir_connexion(self.chemin)
+        inflation.enregistrer_indices(connexion, [("2019-12", 100.0), ("2025-06", 120.0)])
+        connexion.close()
+        portefeuille = self.verifier_page("/pea/")
+        self.assertIn("après inflation", portefeuille)
+        self.assertIn("Versements nets + inflation", portefeuille)
+        self.assertIn("1200.0", portefeuille)     # 1 000 € de 2020 = 1 200 € d'aujourd'hui
 
     def test_fiche_action_et_dividendes(self):
         reponse = self.client.post("/pea/actions/nouvelle", data={

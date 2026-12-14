@@ -16,9 +16,9 @@ import io
 import re
 from dataclasses import dataclass, field
 
-from app.outils import lire_date, lire_nombre, lire_nombre_souple, normaliser_texte
+from app.outils import lire_date, lire_nombre, lire_nombre_souple, lire_parite, normaliser_texte
 from app.pea import donnees
-from app.reglages import TYPES_ACTION_FACULTATIVE, TYPES_AVEC_ACTION
+from app.reglages import TYPES_ACTION_FACULTATIVE, TYPES_AVEC_ACTION, TYPES_SANS_MONTANT
 
 # Nombre maximal de lignes parcourues pour trouver la ligne d'en-tête
 _LIGNES_MAX_AVANT_ENTETE = 10
@@ -90,6 +90,7 @@ _ALIAS_MOUVEMENTS = {
     "dividende": ("dividende", "dividende par action"),
     "montant": ("montant",),
     "frais": ("frais",),
+    "parite": ("parite",),
 }
 
 # Libellés d'opération reconnus (sans accents, en minuscules) -> type en base
@@ -104,6 +105,12 @@ _OPERATIONS = {
     "frais": "frais", "taxe": "frais", "taxes": "frais", "droits de garde": "frais",
     "remboursement": "remboursement", "remboursements": "remboursement",
     "remboursement de frais": "remboursement",
+    # Opérations sur titres
+    "attribution": "attribution", "attribution gratuite": "attribution",
+    "attribution d'actions gratuites": "attribution", "actions gratuites": "attribution",
+    "division": "division", "regroupement": "division", "division / regroupement": "division",
+    "dividende en actions": "dividende_actions", "dividende paye en actions": "dividende_actions",
+    "paiement du dividende en actions": "dividende_actions",
 }
 
 
@@ -117,7 +124,8 @@ def analyser_ligne_mouvement(lire) -> dict:
     if type_mouvement is None:
         raise ValueError(
             f"opération « {operation} » non reconnue (attendu : Achat, Vente, Coupons, "
-            "Ajout de liquidités, Retrait de liquidités, Frais ou Remboursement)."
+            "Ajout de liquidités, Retrait de liquidités, Frais, Remboursement, "
+            "Attribution gratuite, Division, Regroupement ou Dividende en actions)."
         )
 
     date = lire_date(lire("date"))
@@ -127,15 +135,23 @@ def analyser_ligne_mouvement(lire) -> dict:
     frais = lire_nombre(lire("frais")) or 0.0
     montant = lire_nombre(lire("montant"))
     nom_action = lire("action")
+    parite = lire_parite(lire("parite")) if type_mouvement == "division" else None
 
     if type_mouvement in TYPES_AVEC_ACTION and not nom_action:
         raise ValueError("le nom de l'action est obligatoire pour ce type d'opération.")
-    if type_mouvement in ("achat", "vente") and not quantite:
-        raise ValueError("le nombre de titres est obligatoire pour un achat ou une vente.")
+    if type_mouvement in ("achat", "vente", "attribution", "dividende_actions") and not quantite:
+        raise ValueError("le nombre de titres est obligatoire pour ce type d'opération.")
+    if type_mouvement == "division" and parite is None:
+        raise ValueError("la colonne « Parité » est obligatoire pour une division ou un "
+                         "regroupement (ex. « 1:2 » : 1 ancienne action pour 2 nouvelles).")
 
     # Montant absent : on le calcule si possible
-    if montant is None:
-        if type_mouvement == "achat" and quantite and cours is not None:
+    if type_mouvement in TYPES_SANS_MONTANT:
+        montant = 0.0
+    elif montant is None:
+        if type_mouvement == "dividende_actions" and cours is not None:
+            montant = quantite * cours
+        elif type_mouvement == "achat" and quantite and cours is not None:
             montant = quantite * cours + frais
         elif type_mouvement == "vente" and quantite and cours is not None:
             montant = quantite * cours - frais
@@ -150,11 +166,13 @@ def analyser_ligne_mouvement(lire) -> dict:
         "date": date,
         "type": type_mouvement,
         "nom_action": (nom_action or None) if garder_action else None,
-        "quantite": abs(quantite) if avec_action and quantite is not None else None,
-        # Le cours n'a de sens que pour un achat ou une vente
-        "cours": cours if type_mouvement in ("achat", "vente") else None,
+        "quantite": (abs(quantite) if avec_action and type_mouvement != "division"
+                     and quantite is not None else None),
+        # Le cours n'a de sens que pour un achat, une vente ou un dividende en actions
+        "cours": cours if type_mouvement in ("achat", "vente", "dividende_actions") else None,
         "frais": abs(frais) if type_mouvement in ("achat", "vente") else 0.0,
         "montant": round(abs(montant), 2),
+        "parite": parite,
         "commentaire": None,
     }
 

@@ -144,10 +144,42 @@ ALTER TABLE pea_mouvements_v2 RENAME TO pea_mouvements;
 CREATE INDEX idx_pea_mouvements_date ON pea_mouvements (date);
 """
 
+# Version 2.2.0 : opérations sur titres et historique des cours.
+_MIGRATION_3 = """
+-- Division / regroupement : nombre de titres nouveaux pour 1 ancien
+-- (2 = division par 2 du cours, 0.1 = regroupement de 10 en 1). Vide sinon.
+ALTER TABLE pea_mouvements ADD COLUMN parite REAL;
+
+-- Fusion / échange de titres et scission : action reçue et nombre de titres
+-- reçus. Scission : part du prix de revient de l'action d'origine transférée
+-- à l'action reçue (0.25 = 25 %). Vides pour les autres opérations.
+ALTER TABLE pea_mouvements ADD COLUMN action_recue_id INTEGER REFERENCES actions(id);
+ALTER TABLE pea_mouvements ADD COLUMN quantite_recue REAL;
+ALTER TABLE pea_mouvements ADD COLUMN part_cout REAL;
+
+-- Indice des prix à la consommation (INSEE), un par mois, pour tenir compte
+-- de l'inflation dans la performance et les graphiques.
+CREATE TABLE indices_prix (
+    mois   TEXT PRIMARY KEY,      -- format AAAA-MM
+    indice REAL NOT NULL
+);
+
+-- Cours de clôture quotidiens sur 10 ans ou plus (Yahoo Finance), pour retracer
+-- l'évolution de la valeur du PEA. Ce sont les cours réels de chaque jour
+-- (non ajustés des divisions survenues depuis : voir bourse_yahoo.py).
+CREATE TABLE cours_historique (
+    action_id INTEGER NOT NULL REFERENCES actions(id) ON DELETE CASCADE,
+    date      TEXT NOT NULL,      -- format AAAA-MM-JJ
+    cours     REAL NOT NULL,
+    PRIMARY KEY (action_id, date)
+);
+"""
+
 # Liste ordonnée des migrations : (numéro, script SQL). Voir l'explication en haut.
 MIGRATIONS = [
     (1, _MIGRATION_1),
     (2, _MIGRATION_2),
+    (3, _MIGRATION_3),
 ]
 
 

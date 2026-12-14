@@ -58,14 +58,19 @@
             <tr>
               <td>{{ m.date|date_fr }}</td>
               <td><span class="etiquette etiquette-{{ m.type }}">{{ TYPES_MOUVEMENT_PEA[m.type] }}</span></td>
-              <td>{{ m.nom_action or '' }}</td>
-              <td class="nombre">{{ m.quantite|quantite if m.quantite is not none else '' }}</td>
+              <td>{{ m.nom_action or '' }}{% if m.nom_action_recue %} → {{ m.nom_action_recue }}{% endif %}</td>
+              <td class="nombre">
+                {%- if m.type == 'division' -%}<span title="Parité : anciennes → nouvelles">{{ m.parite|parite }}</span>
+                {%- elif m.type == 'fusion' -%}<span title="Titres remis → titres reçus">{{ m.quantite|quantite }} → {{ m.quantite_recue|quantite }}</span>
+                {%- elif m.type == 'scission' -%}<span title="Titres reçus · part du prix de revient transférée">+{{ m.quantite_recue|quantite }} · {{ m.part_cout|pourcent(1) }}</span>
+                {%- elif m.quantite is not none -%}{{ m.quantite|quantite }}{%- endif -%}
+              </td>
               <td class="nombre">{{ m.cours|nombre(3) if m.cours is not none else '' }}</td>
               <td class="nombre">
                 {%- if m.type == 'dividende' and m.quantite -%}{{ (m.montant / m.quantite)|nombre(3) }}{%- endif -%}
               </td>
               <td class="nombre">{{ m.frais|euros if m.frais else '' }}</td>
-              <td class="nombre">{{ m.montant|euros }}</td>
+              <td class="nombre">{{ m.montant|euros if m.type not in ('attribution', 'division', 'fusion', 'scission') else '' }}</td>
               <td class="commentaire">{{ m.commentaire or '' }}</td>
               <td class="boutons">
                 <a class="bouton bouton-secondaire bouton-petit" href="{{ url_for('pea.modifier_mouvement', mouvement_id=m.id) }}">Modifier</a>

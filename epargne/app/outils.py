@@ -5,8 +5,10 @@ Petits outils utilisés dans toute l'application :
 """
 
 import math
+import re
 import unicodedata
 from datetime import date, datetime
+from fractions import Fraction
 
 from app.reglages import FUSEAU_HORAIRE
 
@@ -105,6 +107,36 @@ def lire_date(texte: str | None) -> str:
     raise ValueError(f"« {texte} » n'est pas une date valide (format attendu : JJ/MM/AAAA).")
 
 
+def lire_parite(texte) -> float | None:
+    """
+    Parité d'une division / d'un regroupement, en nombre de titres nouveaux
+    pour 1 ancien. Formats acceptés (anciens puis nouveaux) :
+    « 1:2 », « 1 pour 2 », « 1 -> 2 », « 1 → 2 » ; ou un seul nombre « 2 »
+    (= nouveaux pour 1 ancien). Renvoie None si vide, lève ValueError sinon.
+    """
+    propre = str(texte or "").strip()
+    if not propre:
+        return None
+    morceaux = re.split(r"\s*(?::|pour|->|→)\s*", propre, maxsplit=1)
+    try:
+        if len(morceaux) == 2:
+            anciennes, nouvelles = lire_nombre(morceaux[0]), lire_nombre(morceaux[1])
+        else:
+            anciennes, nouvelles = 1.0, lire_nombre(propre)
+    except ValueError:
+        anciennes = nouvelles = None
+    if not anciennes or not nouvelles or anciennes <= 0 or nouvelles <= 0:
+        raise ValueError(f"« {texte} » n'est pas une parité valide (exemple : « 1:2 » "
+                         "pour 1 ancienne action échangée contre 2 nouvelles).")
+    return nouvelles / anciennes
+
+
+def parite_en_fraction(parite: float) -> tuple[int, int]:
+    """0.1 -> (10, 1) ; 2 -> (1, 2) ; 1.5 -> (2, 3) : (anciennes, nouvelles)."""
+    fraction = Fraction(parite).limit_denominator(1000)
+    return fraction.denominator, fraction.numerator
+
+
 # ----------------------------------------------------------------------------
 # Mise en forme pour l'affichage (utilisées comme « filtres » dans les pages
 # HTML, par exemple {{ montant|euros }} - voir main.py)
@@ -173,3 +205,11 @@ def format_date_heure(valeur) -> str:
         return datetime.fromisoformat(str(valeur)).strftime("%d/%m/%Y à %H:%M")
     except ValueError:
         return str(valeur)
+
+
+def format_parite(parite) -> str:
+    """2 -> « 1 → 2 » (1 ancienne action devient 2 nouvelles)."""
+    if not parite:
+        return "—"
+    anciennes, nouvelles = parite_en_fraction(parite)
+    return f"{anciennes} → {nouvelles}"

@@ -159,6 +159,15 @@ a.carte:hover { box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15); }
 .grille-2 > .panneau { margin-bottom: 0; }
 .grille-2 + * { margin-top: 20px; }
 .graphique { position: relative; height: 320px; }
+h3 { font-size: 0.95rem; margin: 0 0 8px; color: #475569; }
+
+/* Graphiques d'évolution du PEA avec choix de la période */
+.titre-panneau { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.titre-panneau h2 { margin: 0; }
+.choix-periode { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.choix-periode .bouton.actif { background: var(--primaire); color: #fff; border-color: var(--primaire); }
+.resume-periode { margin: 4px 0 14px; font-weight: 600; }
+.grille-graphiques { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 20px; }
 .vide { color: var(--texte-doux); font-style: italic; }
 .aide { color: var(--texte-doux); font-size: 0.85rem; }
 
@@ -240,6 +249,9 @@ th[data-ordre="decroissant"]::after { content: " ▼"; font-size: 0.7em; }
 .etiquette-dividende { background: var(--vert-clair); }
 .etiquette-apport, .etiquette-remboursement { background: #ede9fe; }
 .etiquette-retrait, .etiquette-frais { background: var(--rouge-clair); }
+.etiquette-attribution, .etiquette-division { background: var(--jaune-evidence); }
+.etiquette-fusion, .etiquette-scission { background: #ede9fe; }
+.etiquette-dividende_actions { background: var(--vert-clair); }
 
 /* --- Boutons ------------------------------------------------------------- */
 
@@ -286,6 +298,8 @@ th[data-ordre="decroissant"]::after { content: " ▼"; font-size: 0.7em; }
   background: #fff;
 }
 .champ input:focus, .champ select:focus, .champ textarea:focus { outline: 2px solid #93c5fd; border-color: var(--primaire); }
+.champ input.champ-modifie { background: var(--jaune-evidence); }
+.champs > .message { margin: 0; }
 .case-a-cocher { flex-direction: row; align-items: center; gap: 8px; }
 .case-a-cocher label { font-weight: normal; }
 .boutons-formulaire { display: flex; gap: 10px; margin-top: 20px; flex-wrap: wrap; align-items: center; }
@@ -303,11 +317,33 @@ details[open] summary { margin-bottom: 12px; }
 .explications { margin: 0; padding-left: 20px; }
 .explications li { margin-bottom: 4px; }
 
+/* --- Page « Mes actions » ------------------------------------------------- */
+
+.ticker { margin-left: 6px; color: var(--texte-doux); font-size: 0.75rem; }
+.sous-valeur { display: block; color: var(--texte-doux); font-size: 0.75rem; font-weight: normal; }
+/* Fourchette des cours sur 1 an : plus bas à gauche, plus haut à droite */
+.fourchette { display: flex; align-items: center; gap: 6px; min-width: 170px; }
+.fourchette-borne { color: var(--texte-doux); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.fourchette-barre {
+  position: relative;
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, var(--vert-clair), var(--rouge-clair));
+}
+.fourchette-cours, .fourchette-pru { position: absolute; top: 50%; transform: translate(-50%, -50%); }
+.fourchette-cours {
+  width: 12px; height: 12px; border-radius: 50%;
+  background: var(--primaire); border: 2px solid #fff; box-shadow: 0 0 0 1px var(--primaire);
+}
+.fourchette-pru { width: 3px; height: 16px; border-radius: 1px; background: var(--entete); }
+.fourchette-legende { position: static; display: inline-block; transform: none; vertical-align: middle; margin-right: 4px; }
+
 /* --- Petits écrans (téléphone) -------------------------------------------- */
 
 @media (max-width: 700px) {
   main { padding: 14px; }
   .entete, .sous-menu { padding: 0 12px; }
-  .grille-2 { grid-template-columns: 1fr; }
+  .grille-2, .grille-graphiques { grid-template-columns: 1fr; }
   .carte-valeur { font-size: 1.25rem; }
 }

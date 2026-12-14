@@ -24,6 +24,7 @@ from waitress import serve
 
 from app import outils
 from app.base_de_donnees import fermer_connexion, initialiser_base, obtenir_cle_secrete
+from app.pea.actualisation import demarrer_actualisation_quotidienne
 from app.pea.routes import blueprint_pea
 from app.poches.routes import blueprint_poches
 from app.reglages import ADRESSE_ECOUTE, CHEMIN_BASE_DE_DONNEES, POCHES, PORT, TYPES_MOUVEMENT_PEA
@@ -56,6 +57,8 @@ def creer_application(chemin_base: str | None = None) -> Flask:
     application.add_template_filter(outils.format_quantite, "quantite")
     application.add_template_filter(outils.format_date, "date_fr")
     application.add_template_filter(outils.format_date_heure, "date_heure_fr")
+    application.add_template_filter(outils.format_champ, "champ")
+    application.add_template_filter(outils.format_parite, "parite")
 
     # Variables disponibles dans toutes les pages HTML
     @application.context_processor
@@ -80,6 +83,9 @@ def lancer() -> None:
         sys.exit(1)
 
     journal.info("Épargne démarrée sur le port %s (base : %s)", PORT, CHEMIN_BASE_DE_DONNEES)
+    # Actualisation des cours chaque jour à 4 h (non lancée pendant les tests,
+    # qui appellent creer_application sans passer par ici).
+    demarrer_actualisation_quotidienne(CHEMIN_BASE_DE_DONNEES)
     serve(application, host=ADRESSE_ECOUTE, port=PORT, threads=4)
 
 

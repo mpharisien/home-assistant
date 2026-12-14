@@ -6,12 +6,12 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 
 from app.base_de_donnees import MIGRATIONS, initialiser_base, ouvrir_connexion
-from app.bourse_yahoo import ErreurYahoo, analyser_reponse
+from app.bourse_yahoo import DonneesBourse, ErreurYahoo, analyser_reponse, enregistrer_donnees
 from app.pea import import_csv
-from app.pea.donnees import lister_mouvements, lire_dividendes_exercice
+from app.pea.donnees import creer_action, lire_cours_historique, lister_mouvements, lire_dividendes_exercice
 from app.reglages import FUSEAU_HORAIRE
 
 # Extrait de l'onglet « Bourse - Mouvements » tel qu'exporté par Google Sheets
@@ -95,6 +95,29 @@ class TestImportMouvements(BaseTemporaire):
                          ("remboursement", None, 15))
         self.assertEqual((avec_action["nom_action"], avec_action["montant"]), ("COFACE", 7.5))
 
+    def test_operations_sur_titres(self):
+        contenu = ("Date;Opération;Nombre;Action;Cours;Montant;Parité\n"
+                   "01/02/2026;Achat;10;AIR LIQUIDE;150;1500;\n"
+                   "01/06/2026;Attribution gratuite;1;AIR LIQUIDE;;;\n"
+                   "01/07/2026;Division;;AIR LIQUIDE;;;1:2\n"
+                   "01/08/2026;Regroupement;;AIR LIQUIDE;;;11 pour 1\n"
+                   "01/09/2026;Dividende en actions;3;AIR LIQUIDE;20;;\n").encode()
+        resultat = import_csv.importer_mouvements(self.connexion, contenu)
+        self.assertEqual(resultat.erreurs, [])
+        _, attribution, division, regroupement, dividende = lister_mouvements(self.connexion)
+        self.assertEqual((attribution["type"], attribution["quantite"], attribution["montant"]),
+                         ("attribution", 1, 0))
+        self.assertEqual((division["type"], division["parite"], division["quantite"]), ("division", 2, None))
+        self.assertAlmostEqual(regroupement["parite"], 1 / 11)
+        self.assertEqual((dividende["type"], dividende["montant"], dividende["cours"]),
+                         ("dividende_actions", 60, 20))
+
+    def test_division_sans_parite_refusee(self):
+        contenu = "Date;Opération;Action;Montant\n01/07/2026;Division;A;\n".encode()
+        resultat = import_csv.importer_mouvements(self.connexion, contenu)
+        self.assertEqual(len(resultat.erreurs), 1)
+        self.assertIn("Parité", resultat.erreurs[0])
+
     def test_entete_introuvable(self):
         resultat = import_csv.importer_mouvements(self.connexion, b"a,b,c\n1,2,3\n")
         self.assertEqual(len(resultat.erreurs), 1)
@@ -130,6 +153,27 @@ class TestImportActions(BaseTemporaire):
 
 class TestYahoo(unittest.TestCase):
 
+    def test_reponse_compressee(self):
+        """Yahoo renvoie une réponse compressée (gzip) : elle doit être décompressée."""
+        import gzip
+        import io
+        from unittest import mock
+        from app import bourse_yahoo
+
+        class Reponse(io.BytesIO):
+            def __init__(self, contenu, compression):
+                super().__init__(contenu)
+                self.headers = {"Content-Encoding": compression} if compression else {}
+
+        attendu = {"chart": {"result": []}}
+        texte = b'{"chart": {"result": []}}'
+        for contenu, compression in ((gzip.compress(texte), "gzip"), (texte, None)):
+            with mock.patch("urllib.request.urlopen", return_value=Reponse(contenu, compression)):
+                self.assertEqual(bourse_yahoo._interroger_yahoo("TTE.PA", date(2016, 1, 1)), attendu)
+        with mock.patch("urllib.request.urlopen", return_value=Reponse(b"pas du gzip", "gzip")):
+            with self.assertRaises(ErreurYahoo):
+                bourse_yahoo._interroger_yahoo("TTE.PA", date(2016, 1, 1))
+
     def test_analyse_reponse(self):
         instant = datetime(2026, 11, 22, 12, 0, tzinfo=FUSEAU_HORAIRE)
         semaine = 7 * 24 * 3600
@@ -144,6 +188,7 @@ class TestYahoo(unittest.TestCase):
             "indicators": {"quote": [{
                 "low": [20.0, 40.0, 70.0, None, 77.0],
                 "high": [30.0, 90.0, 80.0, None, 79.0],
+                "close": [25.0, 60.0, 75.0, None, 78.0],
             }]},
             "events": {"dividends": {
                 "1": {"amount": 0.85, "date": maintenant - 30 * 86400},
@@ -158,6 +203,41 @@ class TestYahoo(unittest.TestCase):
         self.assertAlmostEqual(donnees.dividendes_12_mois, 0.85)
         self.assertEqual(len(donnees.dividendes), 2)
         self.assertLess(donnees.dividendes[0][0], donnees.dividendes[1][0])  # triés par date
+        # Cours de clôture (la séance sans cours est ignorée)
+        self.assertEqual([cours for _, cours in donnees.historique_cours], [25.0, 60.0, 75.0, 78.0])
+        self.assertEqual(donnees.historique_cours[-1][0], "2026-11-22")
+
+    def test_cours_passes_remis_au_niveau_de_l_epoque(self):
+        # Yahoo ajuste les cours passés après une division ou une attribution
+        # gratuite (1 pour 10 = division 11:10) : on retrouve le vrai cours.
+        instant = datetime(2026, 11, 22, 12, 0, tzinfo=FUSEAU_HORAIRE)
+        jour = 86400
+        t0 = int(instant.timestamp()) - 10 * jour
+        reponse = {"chart": {"result": [{
+            "meta": {"regularMarketPrice": 150.0},
+            "timestamp": [t0, t0 + jour, t0 + 2 * jour],
+            "indicators": {"quote": [{"close": [100.0, 120.0, 150.0]}]},
+            "events": {"splits": {
+                "a": {"date": t0 + jour, "numerator": 2, "denominator": 1},         # division par 2
+                "b": {"date": t0 + 2 * jour, "numerator": 11, "denominator": 10},   # 1 gratuite pour 10
+            }},
+        }]}}
+        cours = [c for _, c in analyser_reponse(reponse, instant).historique_cours]
+        self.assertEqual(cours, [220.0, 132.0, 150.0])   # 100 x 2 x 1,1 ; 120 x 1,1 ; 150
+
+    def test_historique_des_cours_remplace(self):
+        chemin = os.path.join(tempfile.mkdtemp(), "test.db")
+        initialiser_base(chemin)
+        connexion = ouvrir_connexion(chemin)
+        action_id = creer_action(connexion, "A", ticker="A.PA")
+        enregistrer_donnees(connexion, action_id, DonneesBourse(
+            cours_actuel=10, historique_cours=[("2026-01-01", 20.0), ("2026-01-08", 21.0)]))
+        # Après une division par 2, Yahoo renvoie tout l'historique recalculé
+        enregistrer_donnees(connexion, action_id, DonneesBourse(
+            cours_actuel=10, historique_cours=[("2026-01-01", 10.0), ("2026-01-08", 10.5)]))
+        self.assertEqual(lire_cours_historique(connexion),
+                         {action_id: [("2026-01-01", 10.0), ("2026-01-08", 10.5)]})
+        connexion.close()
 
     def test_reponse_vide(self):
         with self.assertRaises(ErreurYahoo):
@@ -198,10 +278,10 @@ class TestBaseDeDonnees(unittest.TestCase):
                               "VALUES ('2025-01-03', 'remboursement', 5)")
         connexion.close()
 
-        initialiser_base(chemin)  # applique la migration 2
+        initialiser_base(chemin)  # applique les migrations 2 et suivantes
 
         connexion = ouvrir_connexion(chemin)
-        self.assertEqual(connexion.execute("PRAGMA user_version").fetchone()[0], 2)
+        self.assertEqual(connexion.execute("PRAGMA user_version").fetchone()[0], len(MIGRATIONS))
         self.assertEqual(len(lister_mouvements(connexion)), 1)
         self.assertEqual(lire_dividendes_exercice(connexion), {1: {2025: 1.3}})
         connexion.execute("INSERT INTO pea_mouvements (date, type, montant) "

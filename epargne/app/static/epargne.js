@@ -12,8 +12,25 @@ document.addEventListener("DOMContentLoaded", () => {
   activerBoutonsPatience();
   activerTrisDeTableaux();
   activerChampsSelonType();
+  activerBoutonsRemplir();
   dessinerGraphiques();
+  activerEvolution();
 });
+
+/* Bouton avec data-remplir-champ="id" data-remplir-valeur="3,01" : recopie la
+   valeur dans le champ du formulaire (fiche d'une action : report des
+   dividendes Yahoo dans un exercice). Rien n'est enregistré sans « Enregistrer ». */
+function activerBoutonsRemplir() {
+  document.querySelectorAll("[data-remplir-champ]").forEach((bouton) => {
+    bouton.addEventListener("click", () => {
+      const champ = document.getElementById(bouton.dataset.remplirChamp);
+      if (!champ) return;
+      champ.value = bouton.dataset.remplirValeur;
+      champ.classList.add("champ-modifie");
+      champ.focus();
+    });
+  });
+}
 
 /* Formulaire avec data-confirmation="Question ?" : demande confirmation
    avant l'envoi (utilisé pour les suppressions). */
@@ -176,4 +193,92 @@ function creerBarres(canevas, donnees) {
       scales: { y: { beginAtZero: true, ticks: { callback: (valeur) => FORMAT_EUROS.format(valeur) } } },
     },
   });
+}
+
+/* Portefeuille PEA : graphiques « Gain total » et « Valeur du PEA » avec choix
+   de la période. <div data-evolution='{"defaut": "1a", "periodes": [...]}'>
+   contient les données de chaque période ; les boutons data-periode="1m"
+   changent la période affichée sans recharger la page. */
+const VERT = "#15803d";
+const ROUGE = "#b91c1c";
+const ORANGE = "#d97706";
+
+function activerEvolution() {
+  const bloc = document.querySelector("[data-evolution]");
+  if (!bloc || typeof Chart === "undefined") return;
+  const donnees = JSON.parse(bloc.dataset.evolution);
+  const resume = bloc.querySelector("[data-resume-periode]");
+  const boutons = document.querySelectorAll("[data-periode]");
+
+  const optionsCommunes = {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: { duration: 300 },
+    interaction: { mode: "index", intersect: false },
+    plugins: {
+      tooltip: {
+        callbacks: {
+          label: (contexte) => ` ${contexte.dataset.label} : ${FORMAT_EUROS.format(contexte.parsed.y)}`,
+        },
+      },
+    },
+    scales: {
+      x: { ticks: { maxTicksLimit: 8, maxRotation: 0 } },
+      y: { ticks: { callback: (valeur) => FORMAT_EUROS.format(valeur) } },
+    },
+  };
+
+  // Gain total : vert au-dessus de zéro, rouge en dessous
+  const graphiqueGain = new Chart(bloc.querySelector('[data-graphique-evolution="gain"]'), {
+    type: "line",
+    data: {
+      labels: [],
+      datasets: [{
+        label: "Gain total",
+        data: [],
+        borderWidth: 2,
+        pointRadius: 0,
+        segment: { borderColor: (contexte) => (contexte.p1.parsed.y < 0 ? ROUGE : VERT) },
+        fill: { target: "origin", above: "rgba(21, 128, 61, 0.15)", below: "rgba(185, 28, 28, 0.15)" },
+      }],
+    },
+    options: { ...optionsCommunes, plugins: { ...optionsCommunes.plugins, legend: { display: false } } },
+  });
+
+  const courbesValeur = [
+    { label: "Valeur du PEA", data: [], borderColor: PALETTE[0], backgroundColor: PALETTE[0],
+      borderWidth: 2, pointRadius: 0, tension: 0.1 },
+    // Les versements forment des « marches » : pas de lissage
+    { label: "Versements nets", data: [], borderColor: PALETTE[13], backgroundColor: PALETTE[13],
+      borderWidth: 2, pointRadius: 0, stepped: "before" },
+  ];
+  // Versements corrigés de l'inflation (si les indices des prix sont connus)
+  const avecInflation = Boolean(donnees.periodes[0].versements_inflation);
+  if (avecInflation) {
+    courbesValeur.push({ label: "Versements nets + inflation", data: [], borderColor: ORANGE,
+      backgroundColor: ORANGE, borderWidth: 2, borderDash: [6, 4], pointRadius: 0 });
+  }
+  const graphiqueValeur = new Chart(bloc.querySelector('[data-graphique-evolution="valeur"]'), {
+    type: "line",
+    data: { labels: [], datasets: courbesValeur },
+    options: { ...optionsCommunes, plugins: { ...optionsCommunes.plugins, legend: { position: "bottom" } } },
+  });
+
+  const afficher = (code) => {
+    const periode = donnees.periodes.find((p) => p.code === code) || donnees.periodes[0];
+    graphiqueGain.data.labels = periode.dates;
+    graphiqueGain.data.datasets[0].data = periode.gains;
+    graphiqueGain.update();
+    graphiqueValeur.data.labels = periode.dates;
+    graphiqueValeur.data.datasets[0].data = periode.valeurs;
+    graphiqueValeur.data.datasets[1].data = periode.versements;
+    if (avecInflation) graphiqueValeur.data.datasets[2].data = periode.versements_inflation;
+    graphiqueValeur.update();
+    resume.textContent = periode.resume;
+    resume.className = `resume-periode ${periode.signe}`;
+    boutons.forEach((bouton) => bouton.classList.toggle("actif", bouton.dataset.periode === periode.code));
+  };
+
+  boutons.forEach((bouton) => bouton.addEventListener("click", () => afficher(bouton.dataset.periode)));
+  afficher(donnees.defaut);
 }

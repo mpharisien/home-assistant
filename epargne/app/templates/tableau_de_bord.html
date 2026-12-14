@@ -69,5 +69,12 @@
     <div class="carte-valeur">{{ portefeuille.plus_value_latente|euros }}</div>
     <div class="carte-detail">{{ portefeuille.plus_value_latente_ratio|pourcent }} du prix de revient</div>
   </a>
+  <a class="carte" href="{{ url_for('pea.portefeuille') }}">
+    <div class="carte-titre">Gain total PEA</div>
+    <div class="carte-valeur">{{ portefeuille.gain_total|euros }}</div>
+    <div class="carte-detail">
+      {% if portefeuille.tri is not none %}Performance annualisée : {{ portefeuille.tri|pourcent }} / an{% else %}Valeur − versements nets{% endif %}
+    </div>
+  </a>
 </section>
 {% endblock %}

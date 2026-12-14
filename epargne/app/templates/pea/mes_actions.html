@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% from "macros.html" import bouton_actualiser, classe_signe, fond_degrade, valeur_tri %}
+{% block titre %}PEA - Mes actions{% endblock %}
+
+{% block contenu %}
+{% set m = mes_actions %}
+{% set annee, annee_precedente = m.annees %}
+<div class="titre-page">
+  <div>
+    <h1>Mes actions</h1>
+    <p class="sous-titre">Les actions détenues aujourd'hui, en un coup d'œil.</p>
+  </div>
+  <div class="actions-page">
+    {{ bouton_actualiser(url_for('pea.mes_actions'), m.date_maj_cours) }}
+  </div>
+</div>
+
+<section class="panneau">
+  {% if m.lignes %}
+    <p class="resume-periode">
+      {{ m.lignes|length }} action(s) · valeur {{ m.valeur_titres|euros }}
+      pour un prix de revient de {{ m.cout_titres|euros }}
+    </p>
+    <div class="defilement">
+      <table class="tableau triable tableau-mes-actions">
+        <thead>
+          <tr>
+            <th>Action</th>
+            <th class="nombre">Nombre</th>
+            <th class="nombre" title="Prix de revient unitaire, frais d'achat inclus">PRU</th>
+            <th class="nombre">Cours</th>
+            <th class="nombre" title="Cours actuel comparé au PRU">+/- latente</th>
+            <th class="nombre separateur" title="Dividende par action de l'exercice {{ annee }} ÷ PRU">Rdt {{ annee }}</th>
+            <th class="nombre" title="Dividende par action de l'exercice {{ annee_precedente }} ÷ PRU">Rdt {{ annee_precedente }}</th>
+            <th class="centre separateur" title="Place du cours actuel (rond) et du PRU (trait) entre le plus bas et le plus haut de l'année">Cours sur 1 an</th>
+            <th class="nombre" title="Part de l'action dans la valeur des titres">Poids</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ligne in m.lignes %}
+            {% set position = ligne.position %}
+            <tr>
+              <td>
+                <a class="lien-discret" href="{{ url_for('pea.modifier_action', action_id=position.action_id) }}">{{ position.nom }}</a>
+                {% if ligne.ticker %}<span class="ticker">{{ ligne.ticker }}</span>{% endif %}
+              </td>
+              <td class="nombre" data-valeur="{{ position.quantite }}">{{ position.quantite|quantite }}</td>
+              <td class="nombre" data-valeur="{{ valeur_tri(position.pru) }}">{{ position.pru|nombre(2) }}</td>
+              <td class="nombre" data-valeur="{{ valeur_tri(position.cours_actuel) }}"><strong>{{ position.cours_actuel|nombre(2) }}</strong></td>
+              <td class="nombre {{ classe_signe(position.plus_value_latente) }}" data-valeur="{{ valeur_tri(position.plus_value_latente_ratio) }}">
+                {{ position.plus_value_latente_ratio|pourcent(1) }}
+                {% if position.plus_value_latente is not none %}<span class="sous-valeur">{{ position.plus_value_latente|euros(0) }}</span>{% endif %}
+              </td>
+              {% for a in m.annees %}
+                {% set rendement = ligne.rendement(a) %}
+                <td class="nombre {{ 'separateur' if loop.first }}" data-valeur="{{ valeur_tri(rendement) }}" style="{{ fond_degrade(rendement, 0.12) }}"
+                    title="{% if ligne.dividende(a) is not none %}Exercice {{ a }} : {{ ligne.dividende(a)|nombre(3) }} € par action{% if ligne.rendement_au_cours(a) is not none %} · {{ ligne.rendement_au_cours(a)|pourcent }} au cours actuel{% endif %}{% else %}Dividende de l'exercice {{ a }} non saisi : clique sur le nom de l'action pour le renseigner{% endif %}">
+                  {{ rendement|pourcent }}
+                </td>
+              {% endfor %}
+              {% set place_cours = ligne.place_dans_fourchette(position.cours_actuel) %}
+              {% set place_pru = ligne.place_dans_fourchette(position.pru) %}
+              <td class="separateur" data-valeur="{{ valeur_tri(place_cours) }}">
+                {% if place_cours is not none %}
+                  <div class="fourchette"
+                       title="Plus bas 1 an : {{ ligne.min_1an|nombre }} · plus haut : {{ ligne.max_1an|nombre }} · cours : {{ position.cours_actuel|nombre }} · PRU : {{ position.pru|nombre }}{% if position.pru < ligne.min_1an %} (sous le plus bas de l'année){% elif position.pru > ligne.max_1an %} (au-dessus du plus haut de l'année){% endif %}">
+                    <span class="fourchette-borne">{{ ligne.min_1an|nombre(0) }}</span>
+                    <span class="fourchette-barre">
+                      {% if place_pru is not none %}<span class="fourchette-pru" style="left: {{ '%.1f'|format(place_pru * 100) }}%"></span>{% endif %}
+                      <span class="fourchette-cours" style="left: {{ '%.1f'|format(place_cours * 100) }}%"></span>
+                    </span>
+                    <span class="fourchette-borne">{{ ligne.max_1an|nombre(0) }}</span>
+                  </div>
+                {% else %}—{% endif %}
+              </td>
+              <td class="nombre" data-valeur="{{ valeur_tri(ligne.poids) }}">{{ ligne.poids|pourcent(1) }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td>Total</td>
+            <td></td><td></td><td></td>
+            <td class="nombre {{ classe_signe(m.plus_value_latente) }}">
+              {{ m.plus_value_latente_ratio|pourcent(1) }}
+              <span class="sous-valeur">{{ m.plus_value_latente|euros(0) }}</span>
+            </td>
+            {% for a in m.annees %}
+              <td class="nombre {{ 'separateur' if loop.first }}" title="Dividendes de l'exercice {{ a }} pour les titres détenus aujourd'hui ÷ prix de revient total">{{ m.rendement(a)|pourcent }}</td>
+            {% endfor %}
+            <td class="separateur"></td>
+            <td class="nombre">100 %</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="legende-couleurs" style="margin-top: 10px;">
+      <span><span class="fourchette-cours fourchette-legende"></span> cours actuel</span>
+      <span><span class="fourchette-pru fourchette-legende"></span> PRU</span>
+      <span>Survol d'une cellule : détail · Clic sur un titre de colonne : trier</span>
+    </div>
+  {% else %}
+    <p class="vide">Aucune action détenue. Ajoute des mouvements ou importe ton historique (menu Import).</p>
+  {% endif %}
+</section>
+
+<section class="panneau">
+  <details>
+    <summary>Comment lire ce tableau ?</summary>
+    <ul class="explications">
+      <li><strong>PRU</strong> : prix de revient unitaire, frais d'achat inclus (prix moyen pondéré).</li>
+      <li><strong>+/- latente</strong> : (cours − PRU) ÷ PRU, et en dessous le gain ou la perte en euros si tu vendais aujourd'hui.</li>
+      <li><strong>Rdt {{ annee }} et {{ annee_precedente }}</strong> : dividende par action de l'exercice ÷ PRU,
+        c'est-à-dire ce que tes titres te rapportent par rapport à ce que tu les as payés.
+        Le dividende est celui saisi dans la fiche de l'action. Au survol : le même dividende rapporté au cours actuel,
+        c'est-à-dire le rendement pour un nouvel achat.</li>
+      <li><strong>Cours sur 1 an</strong> : le rond place le cours actuel entre le plus bas (à gauche) et le plus haut
+        (à droite) des 52 dernières semaines, le trait place ton PRU. Trier sur cette colonne met en premier les actions
+        proches de leur plus bas de l'année.</li>
+      <li>Pour l'analyse des dividendes sur plusieurs années et les actions suivies sans être détenues :
+        <a href="{{ url_for('pea.actions') }}">Actions à rendement</a>.</li>
+    </ul>
+  </details>
+</section>
+{% endblock %}

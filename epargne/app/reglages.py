@@ -39,11 +39,43 @@ TYPES_MOUVEMENT_PEA = {
     # dividende : frais ou taxe remboursés, capital rendu par une société...
     # S'il concerne une action, il diminue son prix de revient.
     "remboursement": "Remboursement",
+    # Opérations sur titres (« OST ») : décidées par la société, elles changent
+    # le nombre de titres détenus sans que tu achètes ou vendes quoi que ce soit.
+    #   - attribution : actions gratuites (ex. 1 nouvelle pour 10 détenues) ;
+    #   - division : division ou regroupement du nombre d'actions (parité) ;
+    #   - dividende_actions : dividende reçu sous forme d'actions nouvelles.
+    "attribution": "Attribution d'actions gratuites",
+    "division": "Division / regroupement",
+    "dividende_actions": "Dividende payé en actions",
+    "fusion": "Fusion / échange de titres",
+    "scission": "Scission (titres d'une autre société reçus)",
 }
 # Types de mouvements qui concernent obligatoirement une action précise
-TYPES_AVEC_ACTION = ("achat", "vente", "dividende")
+TYPES_AVEC_ACTION = ("achat", "vente", "dividende", "attribution", "division", "dividende_actions",
+                     "fusion", "scission")
 # Types pour lesquels l'action est facultative
 TYPES_ACTION_FACULTATIVE = ("remboursement",)
+# Types comptés comme des dividendes reçus
+TYPES_DIVIDENDE = ("dividende", "dividende_actions")
+# Types sans montant (aucun argent n'entre ni ne sort du PEA)
+TYPES_SANS_MONTANT = ("attribution", "division", "fusion", "scission")
+# Types où des titres d'une autre action sont reçus (action reçue + nombre de titres reçus)
+TYPES_AVEC_ACTION_RECUE = ("fusion", "scission")
+
+# --- PEA : actualisation automatique des cours --------------------------------
+# Chaque jour à cette heure (heure de Paris), les cours, l'historique des cours
+# et les dividendes détachés sont récupérés sur Yahoo Finance. Si Home Assistant
+# était arrêté à cette heure-là, l'actualisation est faite au démarrage suivant.
+HEURE_ACTUALISATION_AUTOMATIQUE = 4
+
+# --- Inflation -----------------------------------------------------------------
+# Indice des prix à la consommation de l'INSEE (mensuel, France, ensemble des
+# ménages, base 2025), récupéré avec les cours. Il sert à calculer la
+# performance « après inflation » et les versements corrigés de l'inflation.
+# Quand l'INSEE change de base (tous les 10 ans environ : la série base 2015
+# s'est arrêtée en décembre 2025), il faut remplacer ce numéro de série
+# (« idbank », à chercher sur https://www.insee.fr).
+SERIE_INSEE_PRIX = "011814630"
 
 # --- PEA : tableau « Actions à rendement » -----------------------------------
 # Avec N = année en cours, on affiche les dividendes de N-4 à N+1

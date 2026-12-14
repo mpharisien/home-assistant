@@ -62,6 +62,34 @@
   </div>
 </section>
 
+<section class="cartes">
+  <div class="carte" title="Valeur totale du PEA − versements nets : tout ce que le PEA t'a rapporté (plus-values, dividendes, frais déduits)">
+    <div class="carte-titre">Gain total</div>
+    <div class="carte-valeur {{ classe_signe(p.gain_total) }}">{{ p.gain_total|euros }}</div>
+    <div class="carte-detail">{{ p.gain_total_ratio|pourcent }} des versements nets</div>
+  </div>
+  <div class="carte" title="Taux de rendement interne : rendement annuel moyen, qui tient compte de la date de chaque versement et retrait (comme TRI.PAIEMENTS dans un tableur)">
+    <div class="carte-titre">Performance annualisée</div>
+    <div class="carte-valeur {{ classe_signe(p.tri) }}">{% if p.tri is not none %}{{ p.tri|pourcent }} / an{% else %}—{% endif %}</div>
+    <div class="carte-detail">
+      {% if p.date_premier_versement %}depuis le {{ p.date_premier_versement|date_fr }}{% else %}aucun versement saisi{% endif %}
+      {% if p.tri_peu_significatif %} · moins d'un an : peu significatif{% endif %}
+      {% if p.tri_reel is not none %}
+        <br><span title="Performance annualisée en tenant compte de la hausse des prix (indice INSEE) : ce que ton pouvoir d'achat a gagné chaque année">après inflation :
+          <strong class="{{ classe_signe(p.tri_reel) }}">{{ p.tri_reel|pourcent }} / an</strong></span>
+      {% endif %}
+    </div>
+  </div>
+  <a class="carte" href="{{ url_for('pea.dividendes') }}" title="Nombre de titres détenus × dividende par action de l'exercice {{ annee }} (à défaut {{ annee - 1 }}), saisi dans la fiche de chaque action">
+    <div class="carte-titre">Revenu annuel estimé</div>
+    <div class="carte-valeur">{{ p.revenu_estime|euros }}</div>
+    <div class="carte-detail">
+      {{ (p.revenu_estime / p.cout_titres if p.cout_titres > 0 else none)|pourcent }} du prix de revient
+      {% if p.sans_dividende_reference %} · {{ p.sans_dividende_reference|length }} action(s) sans dividende saisi{% endif %}
+    </div>
+  </a>
+</section>
+
 <section class="panneau">
   <h2>Actions détenues</h2>
   {% if p.positions %}
@@ -79,6 +107,8 @@
             <th class="nombre">+/- %</th>
             <th class="nombre">Poids</th>
             <th class="nombre" title="Total des dividendes reçus depuis le début">Dividendes reçus</th>
+            <th class="nombre" title="Dividende par action de l'exercice {{ annee }} (à défaut {{ annee - 1 }}) ÷ PRU">Rdt / PRU</th>
+            <th class="nombre" title="Gains et pertes des ventes partielles et remboursements de capital de cette action">+/- réalisée</th>
           </tr>
         </thead>
         <tbody>
@@ -94,6 +124,9 @@
               <td class="nombre {{ classe_signe(position.plus_value_latente_ratio) }}" data-valeur="{{ valeur_tri(position.plus_value_latente_ratio) }}">{{ position.plus_value_latente_ratio|pourcent }}</td>
               <td class="nombre" data-valeur="{{ position.valeur_retenue }}">{{ (position.valeur_retenue / p.valeur_titres if p.valeur_titres else none)|pourcent(1) }}</td>
               <td class="nombre" data-valeur="{{ position.dividendes }}">{{ position.dividendes|euros }}</td>
+              <td class="nombre" data-valeur="{{ valeur_tri(position.rendement_sur_pru) }}"
+                  {% if position.annee_dividende_reference %}title="Dividende {{ position.annee_dividende_reference }} : {{ position.dividende_reference|nombre(3) }} € par action"{% endif %}>{{ position.rendement_sur_pru|pourcent }}</td>
+              <td class="nombre {{ classe_signe(position.plus_value_realisee) }}" data-valeur="{{ position.plus_value_realisee }}">{{ position.plus_value_realisee|euros if position.plus_value_realisee else '' }}</td>
             </tr>
           {% endfor %}
         </tbody>
@@ -107,6 +140,9 @@
             <td class="nombre {{ classe_signe(p.plus_value_latente_ratio) }}">{{ p.plus_value_latente_ratio|pourcent }}</td>
             <td></td>
             <td class="nombre">{{ p.positions|sum(attribute='dividendes')|euros }}</td>
+            <td></td>
+            {% set realisee_detenues = p.positions|sum(attribute='plus_value_realisee') %}
+            <td class="nombre {{ classe_signe(realisee_detenues) }}">{{ realisee_detenues|euros }}</td>
           </tr>
         </tfoot>
       </table>
@@ -116,6 +152,121 @@
     <p class="vide">Aucune action détenue. Ajoute des mouvements ou importe ton historique (menu Import).</p>
   {% endif %}
 </section>
+
+<section class="panneau" id="evolution">
+  <div class="titre-panneau">
+    <h2>Gain total et valeur du PEA</h2>
+    {% if evolution %}
+      <div class="choix-periode" role="group" aria-label="Période affichée">
+        {% for periode in evolution.periodes %}
+          <button type="button" class="bouton bouton-secondaire bouton-petit" data-periode="{{ periode.code }}">{{ periode.libelle }}</button>
+        {% endfor %}
+      </div>
+    {% endif %}
+  </div>
+  {% if evolution %}
+    <div data-evolution='{{ evolution|tojson }}'>
+      <p class="resume-periode" data-resume-periode></p>
+      <div class="grille-graphiques">
+        <div>
+          <h3>Gain total</h3>
+          <div class="graphique"><canvas data-graphique-evolution="gain"></canvas></div>
+        </div>
+        <div>
+          <h3>Valeur du PEA et versements</h3>
+          <div class="graphique"><canvas data-graphique-evolution="valeur"></canvas></div>
+        </div>
+      </div>
+    </div>
+    <p class="aide">
+      Gain total = valeur du PEA (titres au cours de clôture du jour + liquidités) − versements nets :
+      c'est l'écart entre les deux courbes de droite. Il monte avec les plus-values et les dividendes,
+      et ne bouge pas quand tu verses de l'argent.
+      {% if evolution.periodes[0].versements_inflation %}
+        La courbe en pointillés « Versements nets + inflation » indique ce que valent tes versements
+        en euros de chaque jour (indice des prix de l'INSEE) : quand la valeur du PEA est au-dessus,
+        ton épargne a gagné du pouvoir d'achat.
+      {% endif %}
+      {% if historique_cours_vide %}
+        <strong>L'historique des cours n'a pas encore été récupéré :</strong> les titres sont comptés à leur
+        prix de revient. Il le sera à la prochaine actualisation des cours.
+      {% else %}
+        Une action sans historique de cours (pas de symbole Yahoo) est comptée à son prix de revient.
+      {% endif %}
+    </p>
+  {% else %}
+    <p class="vide">Pas encore assez d'historique pour tracer une courbe.</p>
+  {% endif %}
+</section>
+
+<div class="grille-2">
+  <section class="panneau">
+    <h2>D'où vient le gain total ?</h2>
+    <table class="tableau">
+      <tbody>
+        <tr><td>Plus-values latentes (titres détenus)</td>
+          <td class="nombre {{ classe_signe(p.plus_value_latente) }}">{{ p.plus_value_latente|euros }}</td></tr>
+        <tr><td title="Ventes et remboursements de capital, toutes actions confondues">Plus-values réalisées</td>
+          <td class="nombre {{ classe_signe(p.plus_value_realisee) }}">{{ p.plus_value_realisee|euros }}</td></tr>
+        <tr><td>Dividendes reçus</td>
+          <td class="nombre {{ classe_signe(p.dividendes_total) }}">{{ p.dividendes_total|euros }}</td></tr>
+        {% if p.remboursements_generaux %}
+          <tr><td>Frais et taxes remboursés</td>
+            <td class="nombre positif">{{ p.remboursements_generaux|euros }}</td></tr>
+        {% endif %}
+        <tr><td>Frais et taxes (hors courtage)</td>
+          <td class="nombre {{ classe_signe(-p.frais_et_taxes) }}">{{ (-p.frais_et_taxes)|euros }}</td></tr>
+      </tbody>
+      <tfoot>
+        <tr><td>Gain total</td><td class="nombre {{ classe_signe(p.gain_total) }}">{{ p.gain_total|euros }}</td></tr>
+      </tfoot>
+    </table>
+    <p class="aide">
+      Gain total = valeur du PEA ({{ p.valeur_totale|euros }}) − versements nets ({{ p.apports_nets|euros }}).
+      Les frais de courtage sont inclus dans les prix de revient, donc déjà déduits des plus-values.
+    </p>
+  </section>
+
+  <section class="panneau">
+    <h2>Frais par année</h2>
+    {% if frais_par_annee %}
+      <table class="tableau">
+        <thead>
+          <tr>
+            <th>Année</th>
+            <th class="nombre" title="Frais saisis dans les achats et ventes (colonne Frais)">Courtage</th>
+            <th class="nombre" title="Mouvements « Frais / taxes » : droits de garde, taxe sur les transactions…">Frais / taxes</th>
+            <th class="nombre" title="Remboursements sans action (frais remboursés)">Remboursés</th>
+            <th class="nombre">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for f in frais_par_annee %}
+            <tr>
+              <td>{{ f.annee }}</td>
+              <td class="nombre">{{ f.courtage|euros }}</td>
+              <td class="nombre">{{ f.frais_et_taxes|euros }}</td>
+              <td class="nombre">{{ (-f.remboursements)|euros if f.remboursements else '' }}</td>
+              <td class="nombre">{{ f.net|euros }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td>Total</td>
+            <td class="nombre">{{ frais_par_annee|sum(attribute='courtage')|euros }}</td>
+            <td class="nombre">{{ frais_par_annee|sum(attribute='frais_et_taxes')|euros }}</td>
+            <td class="nombre">{{ (-(frais_par_annee|sum(attribute='remboursements')))|euros }}</td>
+            <td class="nombre">{{ frais_par_annee|sum(attribute='net')|euros }}</td>
+          </tr>
+        </tfoot>
+      </table>
+      <p class="aide">Le courtage n'est connu que s'il a été saisi dans la case « Frais » des achats et ventes.</p>
+    {% else %}
+      <p class="vide">Aucun frais enregistré.</p>
+    {% endif %}
+  </section>
+</div>
 
 {% if p.positions_soldees %}
   <section class="panneau">
@@ -133,7 +284,7 @@
           <tbody>
             {% for position in p.positions_soldees %}
               <tr>
-                <td>{{ position.nom }}</td>
+                <td><a class="lien-discret" href="{{ url_for('pea.modifier_action', action_id=position.action_id) }}">{{ position.nom }}</a></td>
                 <td class="nombre {{ classe_signe(position.plus_value_realisee) }}" data-valeur="{{ position.plus_value_realisee }}">{{ position.plus_value_realisee|euros }}</td>
                 <td class="nombre" data-valeur="{{ position.dividendes }}">{{ position.dividendes|euros }}</td>
               </tr>

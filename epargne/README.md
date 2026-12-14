@@ -8,12 +8,22 @@ Interface web accessible sur le réseau local : `http://<adresse-de-home-assista
 - **Tableau de bord** : épargne totale, valeur de chaque poche, graphiques de répartition.
 - **PEA** (actions à rendement)
   - *Portefeuille* : actions détenues, prix de revient unitaire (PRU), valeur au cours actuel,
-    plus-value latente, liquidités.
-  - *Historique* : achats, ventes, dividendes, ajouts / retraits de liquidités, frais, remboursements.
-  - *Dividendes* : dividendes reçus par année et par action, avec le rendement sur le prix de revient.
+    plus-values latentes et réalisées, liquidités, gain total et performance annualisée (TRI)
+    avant et après inflation,
+    revenu annuel estimé, graphiques du gain total et de la valeur du PEA (1 mois, 1 an,
+    5 ans, tout), frais par année.
+  - *Mes actions* : vue légère des actions détenues : PRU, cours, plus-value latente, rendement
+    des exercices N et N-1 sur le PRU, place du cours dans sa fourchette sur 1 an, poids.
+  - *Historique* : achats, ventes, dividendes, ajouts / retraits de liquidités, frais, remboursements,
+    et opérations sur titres (actions gratuites, divisions / regroupements, dividendes en actions,
+    fusions et scissions).
+  - *Dividendes* : revenus attendus avec les titres détenus, dividendes reçus par année et par
+    action, avec le rendement sur le prix de revient.
   - *Actions à rendement* : cours, plus bas et plus hauts sur 1, 5 et 10 ans (Yahoo Finance),
     dividendes par exercice, moyenne, tendance, rendement et « taux de décision ».
   - *Import* : reprise des onglets du Google Sheet exportés en CSV.
+  - Les cours (et l'indice des prix de l'INSEE) sont actualisés automatiquement chaque jour à 4 h (et à la demande avec le bouton
+    « Actualiser les cours »).
 - **Epsor** (épargne salariale) et **Enerfip** (financement participatif) : historique des
   mouvements et valorisations saisies à la main.
 
@@ -49,8 +59,10 @@ epargne/
 │   ├── base_de_donnees.py  Connexion SQLite et structure des tables (migrations)
 │   ├── outils.py        Lecture des nombres/dates saisis, mise en forme à la française
 │   ├── bourse_yahoo.py  Récupération des cours sur Yahoo Finance
+│   ├── inflation.py     Indice des prix à la consommation (INSEE)
 │   ├── tableau_de_bord.py  Page d'accueil
-│   ├── pea/             Module PEA : donnees.py (SQL), calculs.py, routes.py (pages), import_csv.py
+│   ├── pea/             Module PEA : donnees.py (SQL), calculs.py, routes.py (pages), import_csv.py,
+│   │                    actualisation.py (actualisation des cours, automatique à 4 h)
 │   ├── poches/          Poches simples (Epsor, Enerfip) : calculs.py, routes.py
 │   ├── templates/       Pages HTML
 │   └── static/          Style (CSS), script (JS), Chart.js

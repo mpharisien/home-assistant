@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import valeur_tri %}
+{% from "macros.html" import classe_signe, valeur_tri %}
 {% block titre %}PEA - Dividendes{% endblock %}
 
 {% block contenu %}
@@ -9,6 +9,67 @@
     <p class="sous-titre">Par année et par action, avec le rendement obtenu sur le prix de revient.</p>
   </div>
 </div>
+
+{% set r = revenus %}
+{% if r.lignes %}
+  <section class="panneau">
+    <h2>Revenus attendus avec les titres détenus aujourd'hui</h2>
+    <div class="defilement">
+      <table class="tableau triable">
+        <thead>
+          <tr>
+            <th>Action</th>
+            <th class="nombre">Nombre</th>
+            <th class="nombre">PRU</th>
+            {% for a in r.annees %}
+              <th class="nombre separateur" title="Dividende par action de l'exercice {{ a }} (fiche de l'action)">Div. {{ a }}</th>
+              <th class="nombre" title="Nombre de titres × dividende par action {{ a }}">Revenu {{ a }}</th>
+            {% endfor %}
+            <th class="nombre separateur" title="Dividende {{ r.annees[1] }} ÷ PRU">Rdt / PRU {{ r.annees[1] }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for ligne in r.lignes %}
+            {% set position = ligne.position %}
+            <tr>
+              <td><a class="lien-discret" href="{{ url_for('pea.modifier_action', action_id=position.action_id) }}">{{ position.nom }}</a></td>
+              <td class="nombre" data-valeur="{{ position.quantite }}">{{ position.quantite|quantite }}</td>
+              <td class="nombre" data-valeur="{{ valeur_tri(position.pru) }}">{{ position.pru|nombre(3) }}</td>
+              {% for a in r.annees %}
+                {% set dividende = ligne.dividendes.get(a) %}
+                <td class="nombre separateur" data-valeur="{{ valeur_tri(dividende) }}">{{ dividende|nombre(3) if dividende is not none else '' }}</td>
+                <td class="nombre" data-valeur="{{ valeur_tri(ligne.revenus[a]) }}">{{ ligne.revenus[a]|euros if ligne.revenus[a] is not none else '' }}</td>
+              {% endfor %}
+              {% set dividende_n = ligne.dividendes.get(r.annees[1]) %}
+              {% set rdt = dividende_n / position.pru if dividende_n is not none and position.pru else none %}
+              <td class="nombre separateur" data-valeur="{{ valeur_tri(rdt) }}">{{ rdt|pourcent }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td>Total</td>
+            <td></td>
+            <td class="nombre">{{ r.cout_titres|euros }}</td>
+            {% for a in r.annees %}
+              <td class="separateur"></td>
+              <td class="nombre">{{ r.totaux[a]|euros }}</td>
+            {% endfor %}
+            <td class="nombre separateur">{{ r.rendement(r.annees[1])|pourcent }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <p class="aide">
+      Revenu = nombre de titres détenus aujourd'hui × dividende par action saisi pour l'exercice
+      (clic sur le nom de l'action pour le saisir). Total en bas de la colonne PRU = prix de revient des titres détenus.
+      {% for a in r.annees if r.manquants[a] %}
+        {% if loop.first %}<br>Dividende non saisi :{% endif %}
+        {{ r.manquants[a] }} action(s) pour {{ a }}{{ ',' if not loop.last else '.' }}
+      {% endfor %}
+    </p>
+  </section>
+{% endif %}
 
 {% if annees %}
   <section class="panneau">
